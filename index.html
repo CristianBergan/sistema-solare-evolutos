@@ -3,255 +3,322 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Stickman Brawl</title>
+<title>Orbital Architect - Epic Version v3</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
 <style>
-body { margin:0; overflow:hidden; font-family:sans-serif; touch-action:none; background:#87ceeb; }
-canvas { display:block; }
-.terrain { position:absolute; bottom:0; width:100%; height:150px; background:#654321; box-shadow:inset 0 -20px 30px rgba(0,0,0,0.5);}
-.fireBtn, #jumpBtn{
-    position:fixed; width:80px; height:80px; border-radius:50%;
-    background:#e33; color:#fff; border:none; font-weight:bold; z-index:5; font-size:12px;
-    bottom:40px; /* Tutti i tasti visibili in basso */
-    touch-action:none;
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;600&display=swap');
+
+html,body{
+  margin:0; padding:0;
+  width:100%; height:100%;
+  overflow:hidden;
+  background:#05070a;
+  font-family:'Outfit',sans-serif;
+  color:white;
+  touch-action:none;
+  user-select:none;
 }
-#jumpBtn{ left:50%; transform:translateX(-50%);}
-#swap{ position:fixed; top:10px; left:50%; transform:translateX(-50%); padding:8px 16px; z-index:10; }
-#scoreUI{ position:fixed; top:10px; left:10px; color:#fff; font-size:20px; z-index:10; }
-.joy{ position:fixed; bottom:20px; width:120px; height:120px; border-radius:50%; background:rgba(255,255,255,0.08); touch-action:none; }
-.knob{ position:absolute; left:40px; top:40px; width:40px; height:40px; border-radius:50%; background:#aaa; }
+canvas{display:block}
 </style>
 </head>
 <body>
 
-<canvas id="game"></canvas>
-<div class="terrain"></div>
+<canvas id="sim"></canvas>
 
-<div id="joy" class="joy" style="right:20px"><div class="knob"></div></div>
-
-<button id="pugno" class="fireBtn" style="left:20px">Pugno</button>
-<button id="calcio" class="fireBtn" style="left:120px">Calcio</button>
-<button id="sotto" class="fireBtn" style="left:220px">Sotto</button>
-<button id="salto" class="fireBtn" style="left:320px">Salto</button>
-<button id="spin" class="fireBtn" style="left:420px">Spin</button>
-<button id="jumpBtn">Salto</button>
-
-<button id="swap">SWAP</button>
-<div id="scoreUI">Score: 0</div>
+<!-- Tasto Reset -->
+<button id="resetBtn" class="fixed top-4 right-4 bg-red-600 hover:bg-red-800 text-white px-4 py-2 rounded shadow-lg z-50">
+  Reset Sistema
+</button>
 
 <script>
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
-let width, height;
-function resize(){ width=canvas.width=window.innerWidth; height=canvas.height=window.innerHeight; }
-resize(); window.addEventListener('resize',resize);
+const canvas=document.getElementById("sim");
+const ctx=canvas.getContext("2d");
 
-// ===== PLAYER =====
-let player = {x:width/2, y:height-170, r:20, life:100, anim:null, animTimer:0, vy:0, onGround:true};
-let moveX=0;
-const gravity = 0.8;
+let w,h;
+let sun={x:0,y:0,radius:40,mass:2000,color:{r:255,g:200,b:0}};
+let planets=[];
+let stars=[];
+let miniBlackHoles=[];
 
-// ===== JOYSTICK =====
-let joystick=document.getElementById('joy'), knob=document.querySelector('.knob'), joyRight=true;
-joystick.addEventListener('touchmove', e=>{
-    let r=joystick.getBoundingClientRect();
-    let t=e.touches[0];
-    let dx=t.clientX-(r.left+r.width/2);
-    let dy=t.clientY-(r.top+r.height/2);
-    let m=Math.hypot(dx,dy)||1;
-    dx/=m; dy/=m;
-    knob.style.left=40+dx*30+"px"; knob.style.top=40+dy*30+"px";
-    moveX=dx*5;
-});
-joystick.addEventListener('touchend', ()=>{
-    knob.style.left="40px"; knob.style.top="40px"; moveX=0;
+let absorbed=0;
+let orbiting=0;
+let progress=0;
+let blackHole=false;
+
+let drag=false;
+let start={x:0,y:0};
+let current={x:0,y:0};
+
+function resize(){
+  w=canvas.width=window.innerWidth;
+  h=canvas.height=window.innerHeight;
+  sun.x=w/2; sun.y=h/2;
+}
+
+function init(){
+  resize();
+  stars=[];
+  for(let i=0;i<180;i++){
+    stars.push({
+      x:Math.random()*w,
+      y:Math.random()*h,
+      s:Math.random()*1.5,
+      a:Math.random()
+    });
+  }
+  requestAnimationFrame(loop);
+}
+
+window.addEventListener("resize",resize);
+
+// INPUT
+["mousedown","touchstart"].forEach(ev=>{
+  window.addEventListener(ev,e=>{
+    drag=true;
+    let p=e.touches?e.touches[0]:e;
+    start.x=current.x=p.clientX;
+    start.y=current.y=p.clientY;
+  });
 });
 
-// ===== DRAG & DROP TASTI =====
-let dragging=null, offsetX=0, offsetY=0;
-const buttons=['pugno','calcio','sotto','salto','spin','jumpBtn'];
-buttons.forEach(id=>{
-    const btn=document.getElementById(id);
-    let longPressTimer=null;
-    btn.addEventListener('touchstart',e=>{
-        e.preventDefault();
-        longPressTimer=setTimeout(()=>{
-            dragging=btn;
-            const rect=btn.getBoundingClientRect();
-            offsetX=e.touches[0].clientX - rect.left;
-            offsetY=e.touches[0].clientY - rect.top;
-        },300);
-    });
-    btn.addEventListener('touchend', e=>{
-        clearTimeout(longPressTimer);
-        if(dragging===btn) dragging=null;
-    });
-    btn.addEventListener('touchmove', e=>{
-        if(dragging===btn){
-            dragging.style.left=e.touches[0].clientX-offsetX+"px";
-            dragging.style.top=e.touches[0].clientY-offsetY+"px";
-        }
-    });
+["mousemove","touchmove"].forEach(ev=>{
+  window.addEventListener(ev,e=>{
+    if(!drag)return;
+    let p=e.touches?e.touches[0]:e;
+    current.x=p.clientX;
+    current.y=p.clientY;
+    e.preventDefault();
+  },{passive:false});
 });
-document.addEventListener('touchstart', e=>{
-    if(dragging && !buttons.some(id=>document.getElementById(id).contains(e.target))){
-        dragging=null;
+
+["mouseup","touchend"].forEach(ev=>{
+  window.addEventListener(ev,()=>{
+    if(drag)launch();
+    drag=false;
+  });
+});
+
+// Funzione per creare colore casuale RGB
+function randomRGB() {
+  return `rgb(${Math.floor(Math.random()*256)},${Math.floor(Math.random()*256)},${Math.floor(Math.random()*256)})`;
+}
+
+function launch(){
+  const dx=start.x-current.x;
+  const dy=start.y-current.y;
+
+  // Decidere se pianeta raro (1 su 200)
+  let rare = Math.random()<0.005; // 0.5% chance
+  planets.push({
+    x:start.x, y:start.y,
+    vx:dx*0.08, vy:dy*0.08,
+    r:4+Math.random()*5,
+    rare: rare,
+    c: rare ? randomRGB() : `hsl(${Math.random()*360},60%,60%)`,
+    path:[],
+    stretch:1
+  });
+}
+
+function resetGame(){
+  planets=[];
+  absorbed=0;
+  progress=0;
+  blackHole=false;
+  sun.mass=2000;
+  sun.radius=40;
+  miniBlackHoles=[];
+}
+
+// Aggiungi evento tasto reset
+document.getElementById("resetBtn").addEventListener("click", resetGame);
+
+// Particelle esplosive
+let particles = [];
+function createParticles(x,y,color,size){
+  for(let i=0;i<12;i++){
+    particles.push({
+      x:x, y:y,
+      vx:(Math.random()-0.5)*2,
+      vy:(Math.random()-0.5)*2,
+      r:Math.random()*size/4,
+      life:60,
+      c:color
+    });
+  }
+}
+
+function updateParticles(){
+  for(let i=particles.length-1;i>=0;i--){
+    let p=particles[i];
+    p.x+=p.vx; p.y+=p.vy;
+    p.life--;
+    if(p.life<=0) particles.splice(i,1);
+  }
+}
+
+function update(){
+  orbiting=planets.length;
+
+  sun.color.r = Math.min(255, Math.max(150, 255 - 150*progress + Math.random()*10));
+  sun.color.g = Math.min(255, Math.max(100, 200 - 150*progress + Math.random()*10));
+  sun.color.b = Math.min(255, Math.max(0, Math.random()*50));
+
+  const G = blackHole ? 25 : 0.5;
+
+  for(let i=planets.length-1;i>=0;i--){
+    let p = planets[i];
+    let dx = sun.x - p.x;
+    let dy = sun.y - p.y;
+    let d = Math.sqrt(dx*dx + dy*dy);
+
+    let f = (G * sun.mass) / (d*(d+50));
+    if(blackHole) f *= Math.max(1, 400/d);
+
+    p.vx += (dx/d)*f;
+    p.vy += (dy/d)*f;
+
+    if(blackHole) p.stretch = Math.min(4, 1 + 3*(1 - d/400));
+    else p.stretch = 1;
+
+    p.x += p.vx;
+    p.y += p.vy;
+
+    p.path.push({x:p.x,y:p.y});
+    if(p.path.length>40)p.path.shift();
+
+    const eventHorizon = blackHole ? sun.radius*1.8 : sun.radius;
+    if(d < eventHorizon){
+      createParticles(p.x,p.y,p.c,p.r*2);
+      planets.splice(i,1);
+      absorbed++;
+      progress = Math.min(absorbed/200,1);
+      if(progress>=1 && !blackHole){
+        blackHole=true;
+        sun.mass=8000;
+        sun.radius=50;
+      }
     }
-});
 
-// ===== SWAP =====
-document.getElementById('swap').onclick=()=>{
-    joyRight=!joyRight;
-    joystick.style.right=joyRight?"20px":""; joystick.style.left=joyRight?"":"20px";
-};
-
-// ===== ENEMIES =====
-let enemies=[], lastSpawn=0, spawnRate=1500, maxEnemies=6;
-let score=0, level=1;
-document.getElementById('scoreUI').innerText="Score: "+score;
-function spawnEnemy(){
-    if(enemies.length>=maxEnemies) return;
-    let side=Math.random()<0.5?0:width;
-    enemies.push({x:side, y:height-170, r:15, hp:10});
-}
-
-// ===== PARTICLES =====
-let particles=[];
-function createParticles(x,y,color,count=10){
-    for(let i=0;i<count;i++){
-        particles.push({x,y,vx:(Math.random()-0.5)*6,vy:(Math.random()-0.5)*6,life:20,color});
+    if(p.rare){
+      let t = Date.now()/100;
+      let r = Math.floor(128 + 127*Math.sin(t));
+      let g = Math.floor(128 + 127*Math.sin(t + 2));
+      let b = Math.floor(128 + 127*Math.sin(t + 4));
+      p.c = `rgb(${r},${g},${b})`;
     }
+  }
+
+  updateParticles();
+
+  if(blackHole && planets.length===0){
+    setTimeout(resetGame,800);
+  }
 }
 
-// ===== COMBATTIMENTO =====
-function attack(type){
-    player.anim=type; player.animTimer=5;
-    enemies.forEach(e=>{
-        let dx=e.x-player.x, dy=e.y-player.y;
-        let d=Math.hypot(dx,dy);
-        if(d<80){
-            let dmg;
-            switch(type){ case 'pugno': dmg=5; break;
-                          case 'calcio': dmg=8; break;
-                          case 'sotto': dmg=6; break;
-                          case 'salto': dmg=10; break;
-                          case 'spin': dmg=7; break; }
-            e.hp-=dmg;
-            createParticles(e.x,e.y,"#f44",10+dmg);
-            if(e.hp<=0){ score+=10; createParticles(e.x,e.y,"#ff0",15); }
-        }
-    });
-}
+function draw(){
+  ctx.fillStyle="#05070a";
+  ctx.fillRect(0,0,w,h);
 
-// ===== TASTI MOBILE =====
-buttons.forEach(id=>{
-    const btn=document.getElementById(id);
-    btn.ontouchstart=btn.onmousedown=()=>{
-        if(id==='jumpBtn') jump();
-        else attack(id);
-    };
-});
+  stars.forEach(s=>{
+    ctx.globalAlpha=s.a;
+    ctx.fillStyle="#fff";
+    ctx.fillRect(s.x,s.y,s.s,s.s);
+  });
+  ctx.globalAlpha=1;
 
-// ===== TASTI PC =====
-let keys={};
-document.addEventListener('keydown',e=>{ keys[e.key.toLowerCase()]=true; if(e.code==='Space') jump(); });
-document.addEventListener('keyup',e=>{ keys[e.key.toLowerCase()]=false; });
+  ctx.fillStyle="#fff";
+  ctx.font="16px Outfit";
+  ctx.fillText("In orbita: "+orbiting,20,30);
+  ctx.fillText("Assorbiti: "+absorbed,20,52);
 
-// ===== SALTO =====
-function jump(){
-    if(player.onGround){ player.vy=-15; player.onGround=false; player.anim='salto'; player.animTimer=5; }
-}
+  ctx.fillStyle="#333";
+  ctx.fillRect(20,70,200,10);
+  ctx.fillStyle=blackHole?"#000":`rgb(${sun.color.r},${sun.color.g},${sun.color.b})`;
+  ctx.fillRect(20,70,200*progress,10);
+  ctx.strokeStyle="#fff";
+  ctx.strokeRect(20,70,200,10);
 
-// ===== LOOP =====
-function loop(t){
-    ctx.clearRect(0,0,width,height);
-
-    // sfondo cielo gradiente
-    const grad=ctx.createLinearGradient(0,0,0,height-150);
-    grad.addColorStop(0,'#87ceeb'); grad.addColorStop(1,'#cce7ff');
-    ctx.fillStyle=grad; ctx.fillRect(0,0,width,height-150);
-
-    // spawn nemici
-    if(t-lastSpawn>spawnRate){ spawnEnemy(); lastSpawn=t; }
-
-    // MOVIMENTO PLAYER PC
-    let speed=5; moveX=0;
-    if(keys['arrowleft']||keys['a']) moveX=-speed;
-    if(keys['arrowright']||keys['d']) moveX=speed;
-
-    // fisica salto
-    player.vy+=gravity;
-    player.y+=player.vy;
-    if(player.y>=height-170){ player.y=height-170; player.vy=0; player.onGround=true; }
-
-    player.x+=moveX; if(player.x<0) player.x=0; if(player.x>width) player.x=width;
-
-    // ATTACCHI PC
-    if(keys['j']) attack('pugno'); 
-    if(keys['k']) attack('calcio'); 
-    if(keys['l']) attack('sotto'); 
-    if(keys['u']) attack('salto'); 
-    if(keys['i']) attack('spin'); 
-
-    // draw player con ombra
-    drawShadow(player.x,player.y,player.r);
-    drawStickman(player.x,player.y,20,"#0f0",player.anim, player.animTimer);
-    if(player.animTimer>0) player.animTimer--; else player.anim=null;
-
-    // draw nemici
-    enemies.forEach((e,i)=>{
-        let dx=player.x-e.x, dy=player.y-e.y, d=Math.hypot(dx,dy)||1;
-        e.x+=dx/d*1.2; e.y+=dy/d*1.2;
-        drawShadow(e.x,e.y,e.r);
-        drawStickman(e.x,e.y,15,"#f55");
-    });
-    enemies=enemies.filter(e=>e.hp>0);
-
-    // particelle
-    particles.forEach((p,i)=>{ p.x+=p.vx; p.y+=p.vy; p.life--; ctx.fillStyle=p.color; ctx.fillRect(p.x,p.y,4,4); });
-    particles=particles.filter(p=>p.life>0);
-
-    // UI
-    document.getElementById('scoreUI').innerText="Score: "+score+"  LVL:"+level;
-    level=Math.floor(score/30)+1;
-
-    requestAnimationFrame(loop);
-}
-
-// ===== OMBRA =====
-function drawShadow(x,y,r){
-    ctx.fillStyle='rgba(0,0,0,0.3)';
+  if(blackHole){
+    const disk=ctx.createRadialGradient(
+      sun.x,sun.y,sun.radius*1.2,
+      sun.x,sun.y,sun.radius*3
+    );
+    disk.addColorStop(0,"rgba(255,140,0,0.8)");
+    disk.addColorStop(0.4,"rgba(255,60,0,0.4)");
+    disk.addColorStop(1,"transparent");
+    ctx.fillStyle=disk;
     ctx.beginPath();
-    ctx.ellipse(x,y+player.r*1.5,r*0.7,r*0.3,0,0,Math.PI*2);
+    ctx.arc(sun.x,sun.y,sun.radius*3,0,Math.PI*2);
     ctx.fill();
-}
 
-// ===== STICKMAN =====
-function drawStickman(x,y,r,color,anim=null,timer=0){
-    ctx.strokeStyle=color; ctx.lineWidth=3;
+    ctx.fillStyle="#000";
     ctx.beginPath();
-    ctx.arc(x,y-r*1.2,r/2,0,Math.PI*2); // testa
-    ctx.moveTo(x,y-r*0.7); ctx.lineTo(x,y+r*0.7); // tronco
-    let armOffset=0, legOffset=0, rotation=0;
-    if(anim && timer>0){
-        switch(anim){
-            case 'pugno': armOffset=15; break;
-            case 'calcio': legOffset=15; break;
-            case 'sotto': armOffset=-10; break;
-            case 'salto': y-=10; break;
-            case 'spin': rotation=(5-timer)*Math.PI/5; break;
-        }
+    ctx.arc(sun.x,sun.y,sun.radius*1.2,0,Math.PI*2);
+    ctx.fill();
+  } else {
+    const g=ctx.createRadialGradient(
+      sun.x,sun.y,0,
+      sun.x,sun.y,sun.radius*2.5
+    );
+    g.addColorStop(0,"#fff");
+    g.addColorStop(0.3,`rgb(${sun.color.r},${sun.color.g},${sun.color.b})`);
+    g.addColorStop(1,"transparent");
+    ctx.fillStyle=g;
+    ctx.beginPath();
+    ctx.arc(sun.x,sun.y,sun.radius*2.5,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  planets.forEach(p=>{
+    if(p.path.length>1){
+      ctx.strokeStyle=p.c;
+      ctx.globalAlpha=0.3;
+      ctx.beginPath();
+      ctx.moveTo(p.path[0].x,p.path[0].y);
+      p.path.forEach(pt=>ctx.lineTo(pt.x,pt.y));
+      ctx.stroke();
     }
+    ctx.globalAlpha=1;
+    ctx.fillStyle=p.c;
+    ctx.beginPath();
     ctx.save();
-    ctx.translate(x,y);
-    ctx.rotate(rotation);
-    ctx.moveTo(-r,0); ctx.lineTo(r+armOffset,0); // braccia
-    ctx.moveTo(0,r*0.7); ctx.lineTo(-r*0.7, r*1.5+legOffset);
-    ctx.moveTo(0,r*0.7); ctx.lineTo(r*0.7, r*1.5); // gambe
+    ctx.translate(p.x,p.y);
+    ctx.scale(1,p.stretch);
+    ctx.arc(0,0,p.r,0,Math.PI*2);
     ctx.restore();
+    ctx.fill();
+  });
+
+  if(drag){
+    ctx.setLineDash([5,5]);
+    ctx.strokeStyle="rgba(255,255,255,0.6)";
+    ctx.beginPath();
+    ctx.moveTo(start.x,start.y);
+    ctx.lineTo(current.x,current.y);
     ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  particles.forEach(p=>{
+    ctx.globalAlpha = Math.max(0, p.life/60);
+    ctx.fillStyle = p.c;
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  });
 }
 
-loop();
+function loop(){
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+init();
 </script>
+
 </body>
 </html>
